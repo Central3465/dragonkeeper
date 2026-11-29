@@ -226,6 +226,13 @@ export default class GameScene extends Phaser.Scene {
             this.interactWithNearbyObject()
         })
 
+        this.dayLength = 120000
+        this.cycleStart = this.loadGameData?.cycleStart ?? Date.now()
+        this.isNight = false
+        this.skyOverlay = this.add.rectangle(0, 0, this.cameras.main.width, this.cameras.main.height, 0x0b1a33, 0).setOrigin(0).setScrollFactor(0).setDepth(1500)
+
+        this.time.addEvent({ delay: 1000, loop: true, callback: () => this.updateDayCycle()})
+
         this.saveTimer = this.time.addEvent({ delay: 10000, loop: true, callback: () => this.autoSave() })
         this.events.once('shutdown', () => this.autoSave())
     }
@@ -250,7 +257,32 @@ export default class GameScene extends Phaser.Scene {
                 state: plot.getData("state"),
                 wateredAt: plot.getData("wateredAt") ?? null
             })),
-            dragonStats: this.dragonStats ?? null
+            dragonStats: this.dragonStats ?? null,
+            cycleStart: this.cycleStart
+        }
+    }
+
+    updateDayCycle() {
+        const elapsed = (Date.now() - this.cycleStart) % this.dayLength
+        const phase = elapsed / this.dayLength
+
+        const night = phase >= 0.5
+        const nightStrength = night ? Math.sin((phase - 0.5) * Math.PI * 2) * 0.45 : 0
+
+        this.skyOverlay.fillAlpha = Math.max(0, nightStrength)
+
+        if (night !== this.isNight) {
+            this.isNight = night
+            this.onNightChanged(night)
+        }
+    }
+
+    onNightChanged(isNight) {
+        if (!this.dragonStats) return
+        if (isNight) {
+            this.showMessage("Night time! Your dragon sleeps")
+        } else {
+            this.showMessage("Morning rises! Your dragon wakes")
         }
     }
 
@@ -800,8 +832,14 @@ export default class GameScene extends Phaser.Scene {
         this.refreshDragonStatus()
 
         this.dragonNeedsTimer = this.time.addEvent({ delay: 2000, loop: true, callback: () => {
-            this.dragonStats.hinger = Math.max(0, this.dragonStats.hinger - 5)
-            this.dragonStats.happiness = Math.max(0, this.dragonStats.happiness - (this.dragonStats.hinger <= 25 ? 5 : 2))
+            const hungry = this.dragonStats.hinger <= 25
+            if (this.isNight) {
+                this.dragonStats.hinger = Math.max(0, this.dragonStats.hinger - 2)
+                this.dragonStats.happiness = Math.min(100, this.dragonStats.happiness + 3)
+            } else {
+                this.dragonStats.hinger = Math.max(0, this.dragonStats.hinger - 5)
+                this.dragonStats.happiness = Math.max(0, this.dragonStats.happiness - (hungry ? 5 : 2))
+            }
             this.refreshDragonStatus()
         }})
     }
@@ -852,9 +890,11 @@ export default class GameScene extends Phaser.Scene {
 
         const mood = stats.happiness >= 80 ? "Joyful" : stats.happiness >= 50 ? "Content" : stats.happiness >= 25 ? "Grumpy" : "Unhappy"
 
+        const phaseLabel = this.isNight ? "Night" : "Day"
+
         this.dragonStatusText.setText(
             `${stats.stage} dragon\n` + `Hunger (hinger): ${stats.hinger}/100\n` +
-            `Happiness: ${stats.happiness}/100\n` + `Mood: ${mood}\n` + `Growth: ${stats.growth}/3`
+            `Happiness: ${stats.happiness}/100\n` + `Mood: ${mood}\n` + `Growth: ${stats.growth}/3` + `Status: ${phaseLabel}`
         )
     }
 }
