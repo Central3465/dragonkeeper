@@ -12,7 +12,7 @@ export const saveMethods = {
 
     buildSaveData() {
         return {
-            version: 2,
+            version: 3,
             savedAt: Date.now(),
             player: { x: this.player.x, y: this.player.y },
             inventory: this.inventory,

@@ -1,14 +1,34 @@
 import Phaser from "phaser"
+import { QUESTS, getQuestById, getNextQuest} from "../config/constants"
 
 // defaults first, so a save written before quests existed (or a partial one) still gets every field
 export function createQuestState(saved) {
-    return {
-        id: "first-harvest",
-        accepted: false,
-        completed: false,
-        progress: 0,
+    const state = {
+        activeId: "first-harvest",
+        chain: {},
         ...saved
     }
+
+    // v3 or later saves already use the chain shape
+    if (state.chain && typeof state.chain === "object" && Object.keys(state.chain).length > 0) { return state }
+
+    // migrate legacy single save
+    if (saved && (saved.accepted || saved.completed || saved.progress > 0)) {
+        const legacyId = saved.id ?? "first-harvest"
+        state.chain = {
+            [legacyId]: {
+                accepted: !!saved.accepted,
+                completed: !!saved.completed,
+                progress: saved.progress ?? 0
+            }
+        }
+        state.activeId = saved.completed ? "the-smelly-fruit" : legacyId
+    }
+    return state
+}
+
+function freshQuestEntry() {
+    return { accepted: false, completed: false, progress: 0}
 }
 
 export const questMethods = {
@@ -53,6 +73,16 @@ export const questMethods = {
         })
     },
 
+    getActiveQuestDef() {
+        if (!this.quest.activeId) return null
+        return getQuestById(this.quest.activeId)
+    },
+
+    getQuestEntry(id) {
+        if (!this.quest.chain[id]) this.quest.chain[id] = freshQuestEntry()
+        return this.quest.chain[id]
+    },
+
     openQuest() {
         this.questOpen = true
 
@@ -72,67 +102,93 @@ export const questMethods = {
         this.questDialogue.setVisible(false)
     },
 
-    // the text Batticus says depends on the quest state, so it's rebuilt whenever that changes
     refreshQuestDialogue() {
-        let message
+        const def = this.getActiveQuestDef()
 
-        if (this.quest.completed) {
-            message = "Batticus: TYSM! Incredible work! You have already completed my challenge!"
-        } else if (this.quest.accepted) {
-            message = `Batticus: You have harvested ${this.quest.progress}/3 dragon fruits so far. Keep going!`
-        } else {
-            message = "Batticus: Hiya! I need three dragon fruits for an important event I need to attend to!\n\n" +
-                "In return, I will give you 30 coins and 2 more dragon fruit seeds!\n\n" +
-                "Press ENTER to accept!"
+        if (!def) {
+            this.questDialogue.setText("Batticus: I have nothing more to ask you, friend. The kingdom thanks you.\n\nPress ESC to closes."); return
         }
 
+        const entry = this.getQuestEntry(def.id)
+        let message 
+
+        if (entry.completed) {
+            message = def.doneText
+        } else if (entry.accepted) {
+            message = def.activeText.replace("{progress}", entry.progress).replace("{target}", def.target)
+        } else {
+            message = def.intro
+        }
         this.questDialogue.setText(message + "\n\nPress ESC to close.")
     },
 
     acceptQuest() {
-        if (this.quest.accepted || this.quest.completed) return
+        const def = this.getActiveQuestDef()
+        if (!def) return
 
-        this.quest.accepted = true
+        const entry = this.getQuestEntry(def.id)
+        if (entry.accepted || entry.completed) return
+
+        entry.accepted = true
 
         this.refreshQuestDialogue()
         this.refreshQuestUI()
         this.autoSave()
     },
 
-    updateQuestProgress() {
-        if (!this.quest.accepted || this.quest.completed) return
+    updateQuestProgress(kind = "dragonFruit") {
+        const def = this.getActiveQuestDef()
+        if (!def) return
 
-        this.quest.progress = Math.min(3, this.quest.progress + 1)
+        const entry = this.getQuestEntry(def.id)
+        if (!entry.accepted || entry.completed) return
+        
+        const wanted = def.id === "the-smelly-fruit" ? "durian" : "dragonFruit"
+        if (kind !== wanted) return
 
-        if (this.quest.progress >= 3) {
-            this.completeQuest()
+        entry.progress = Math.min(def.target, entry.progress + 1)
+
+        if (entry.progress >= def.target) {
+            this.completeQuest(def, entry)
         }
 
         this.refreshQuestUI()
         this.autoSave()
     },
 
-    completeQuest() {
-        if (this.quest.completed) return
-
-        this.quest.completed = true
-        this.quest.accepted = false
-
-        this.inventory.coins += 30
-        this.inventory.seeds += 2
-
+    completeQuest(def, entry) {
+        if (entry.completed) return
+        entry.completed = true
+        entry.accepted = false
+        
+        this.inventory.coins += def.reward.coins
+        this.inventory.seeds += def.reward.seeds
         this.refreshInventory()
 
-        this.showMessage("Quest completed! +30 coins and +2 seeds!")
+        this.showMessage(`Quest complete: ${def.title}! +${def.reward.coins} coins, +${def.reward.seeds} seeds`)
+
+        this.advanceChain(def.id)
+    },
+
+    advanceChain(justCompletedId) {
+        const next = getNextQuest(justCompletedId)
+        this.quest.activeId = next ? next.id : null
+        this.refreshQuestUI()
     },
 
     refreshQuestUI() {
-        if (this.quest.completed) {
-            this.questText.setText("Quest: First Harvest ✅")
-        } else if (this.quest.accepted) {
-            this.questText.setText(`Quest: Harvest Dragon Fruit\n` + `Progress: ${this.quest.progress}/3`)
+        const def = this.getActiveQuestDef()
+
+        if (!def) {
+            this.questText.setText("Quests: All complete ✅"); return
+        }
+
+        const entry = this.getQuestEntry(def.id)
+
+        if (entry.accepted) {
+            this.questText.setText(`Quest: ${def.title}\n` + `Progress: ${entry.progress}/${def.target} ${def.objectiveLabel}`)
         } else {
-            this.questText.setText("Quest: Visit Batticus at the quest board")
+            this.questText.setText(`Quest: Visit Batticus about "${def.title}"`)
         }
     }
 }

@@ -49,6 +49,7 @@ export const foragingMethods = {
 
         this.showMessage("Durian collected! +1")
         this.refreshInventory()
+        this.updateQuestProgres("durian")
         this.autoSave()
     },
 

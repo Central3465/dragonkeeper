@@ -158,7 +158,7 @@ export const farmMethods = {
             this.showMessage(`Dragon fruit harvested! +1 fruit, +1 seed`)
 
             // after the harvest message, so a quest completion message isn't overwritten by it
-            this.updateQuestProgress()
+            this.updateQuestProgress("dragonFruit")
         }
 
         this.renderPlot(object)
