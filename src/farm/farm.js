@@ -1,43 +1,62 @@
+import { BASE_FARM_PLOTS, MAX_FARM_PLOTS, PLOT_REFUND } from "../config/constants"
+
+const startingPlotPosition = (i) => ({
+    x: 1320 + (i % 3) * 65,
+    y: 1000 + Math.floor(i / 3) * 65
+})
+
 export const farmMethods = {
     buildFarm() {
         this.farmPlots = []
+        this.pendingPlot = null
 
-        for (let i = 0; i < 6; i++) {
-            const x = 1320 + (i % 3) * 65
-            const y = 1000 + Math.floor(i / 3) * 65
+        const savedPlots = this.loadGameData?.farmPlots ?? []
 
-            const plot = this.add.rectangle(x,y,48,38,0x795333)
-
-            plot.setStrokeStyle(2, 0x51351f)
-            plot.setDepth(y)
-
-            plot.setData('type', 'farmPlot')
-            const savedPlot = this.loadGameData?.farmPlots?.[i]
-            plot.setData('state', savedPlot?.state ?? 'empty')
-            plot.setData('wateredAt', savedPlot?.wateredAt ?? null)
-
-            if (savedPlot?.state === "watered") {
-                const elapsed = Date.now() - (savedPlot.wateredAt ?? 0)
-
-                if (elapsed >= 20000) {
-                    plot.setData("state", "grown")
-                } else {
-                    this.time.delayedCall(20000 - elapsed, () => {
-                        if (plot.active && plot.getData("state") === "watered") {
-                            plot.setData("state", "grown")
-                            this.renderPlot(plot)
-                            this.autoSave()
-                        }
-                    })
-                }
+        // restore every saved plot
+        if (savedPlots.length > 0) {
+            savedPlots.forEach((savedPlot, i) => {
+                const fallback = startingPlotPosition(i)
+                const x = savedPlot.x ?? fallback.x
+                const y = savedPlot.y ?? fallback.y
+                this.addFarmPlot(x, y, savedPlot.state ?? "empty", savedPlot.wateredAT ?? null)
+            })
+        } else {
+            for (let i = 0; i < BASE_FARM_PLOTS; i++) {
+                const { x, y} = startingPlotPosition(i)
+                this.addFarmPlot(x, y, "empty", null)
             }
-
-            this.farmPlots.push(plot)
         }
 
         this.farmPlots.forEach(plot => {
             this.renderPlot(plot)
         })
+    },
+
+    addFarmPlot(x, y, state, wateredAt) {
+        const plot = this.add.rectangle(x,y,48,38,0x795333)
+        plot.setStrokeStyle(2, 0x51351f)
+        plot.setDepth(y)
+        plot.setData("type", "farmPlot")
+        plot.setData("state", state)
+        plot.setData("wateredAt", wateredAt ?? null)
+
+        if (state === "watered") {
+            const elapsed = Date.now() - (wateredAt ?? 0)
+            if (elapsed >= 20000) {
+                plot.setData("state", "grown")
+            } else {
+                this.time.delayedCall(20000 - elapsed, () => {
+                    if (plot.active && plot.getData("state") === "watered") {
+                        plot.setData("state", "grown")
+                        this.renderPlot(plot)
+                        this.autoSave()
+                    }
+                })
+            }
+        }
+
+        this.farmPlots.push(plot)
+        return plot
     },
 
     renderPlot(plot) {
@@ -87,7 +106,7 @@ export const farmMethods = {
         const state = plot.getData('state')
 
         const actions = {
-            empty: "Plant Dragon Fruit", // i think the best fruit is durian but its for terra :D
+            empty: "Plant Dragon Fruit", // i think the best fruit is durian but its for terra :D (durian is now added as a colletible!)
             planted: "Water Crop",
             watered: "Growing...",
             grown: "Harvest Dragon Fruit"
@@ -144,5 +163,89 @@ export const farmMethods = {
         this.renderPlot(object)
         this.refreshInventory()
         this.autoSave()
+    },
+
+    // purchased plots placement logic
+    beginPlotPlacement() {
+        if (this.farmPlots.length >= MAX_FARM_PLOTS) {
+            this.showMessage("Your farm is already as big as the world allows!") // maybe i increase it??
+            return
+        }
+        if (this.pendingPlot) return // already placing one
+
+        const ghost = this.add.rectangle(this.player.x, this.player.y, 48, 38, 0x9a6537, 0.5)
+        ghost.setStrokeStyle(2, 0xffffff)
+        ghost.setDepth(6000)
+
+        this.pendingPlot = ghost
+        this.showMessage("Click a spot near the farm to place your new plot (ESC to cancel)")
+
+        this.plotPlacementPointer = this.input.on("pointermove", (pointer) => {
+            const world = pointer.positionToCamera(this.cameras.main)
+            ghost.setPosition(world.x, world.y)
+        })
+
+        this.plotPlacementClick = this.input.on("pointerdown", (pointer) => {
+            const world = pointer.positionToCamera(this.cameras.main)
+            this.tryPlacePendingPlot(world.x, world.y)
+        })
+
+        this.plotPlacementESC = this.input.keyboard.on("keydown-ESC", () => this.cancelPendingPlot())
+    },
+
+    // plot go anywhere flat just no obstacles
+    isPlotPlacementValid(x, y) {
+        if (x < 60 || x > 2940 || y < 60 || y > 1940) return false
+
+        if (x > 1180 && x < 1480 && y > 740 && y < 1080) return false
+
+        const minSpacing = 55
+        if (this.farmPlots.some(plot => Phaser.Math.Distance.Between(x, y, plot.x, plot.y) < minSpacing)) return false
+
+        if (this.obstacles.getChildren().some(o => Phaser.Math.Distance.Between(x, y, o.x, o.y) < 45)) return false
+
+        return true
+    },
+
+    tryPlacePendingPlot(x, y) {
+        if (!this.pendingPlot) return
+
+        if (!this.isPlotPlacementValid(x, y)) {
+            this.showMessage("You can't place a plot here!"); return
+        }
+
+        const plot = this.addFarmPlot(x, y, "empty", null)
+        this.renderPlot(plot)
+
+        this.clearPendingPlotInputs()
+        this.pendingPlot.destroy()
+        this.pendingPlot = null
+
+        this.showMessage("New farm plot placed!")
+        this.refreshInventory()
+        this.autoSave()
+    },
+
+    cancelPendingPlot() {
+        if (!this.pendingPlot) return
+
+        this.inventory.coins += PLOT_REFUND
+        this.refreshInventory()
+        this.refreshShop()
+
+        this.clearPendingPlotInputs()
+        this.pendingPlot.destroy()
+        this.pendingPlot = null
+        
+        this.showMessage("Plot placement cancelled, coins refunded!")
+    },
+
+    clearPendingPlotInputs() {
+        if (this.plotPlacementPointer) this.plotPlacementPointer.destroy()
+        if (this.plotPlacementClick) this.plotPlacementClick.destroy()
+        if (this.plotPlacementESC) this.plotPlacementESC.destroy()
+        this.plotPlacementPointer = null
+        this.plotPlacementClick = null
+        this.plotPlacementESC = null
     }
 }

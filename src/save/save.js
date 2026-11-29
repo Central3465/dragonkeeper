@@ -12,11 +12,13 @@ export const saveMethods = {
 
     buildSaveData() {
         return {
-            version: 1,
+            version: 2,
             savedAt: Date.now(),
             player: { x: this.player.x, y: this.player.y },
             inventory: this.inventory,
             farmPlots: this.farmPlots.map(plot => ({
+                x: plot.x,
+                y: plot.y,
                 state: plot.getData("state"),
                 wateredAt: plot.getData("wateredAt") ?? null
             })),

@@ -1,4 +1,5 @@
 import Phaser from "phaser"
+import { PLOT_PRICE, MAX_FARM_PLOTS } from "../config/constants"
 
 export const shopMethods = {
     // the merchant stall in the world (the panel itself is built by buildShopPanel)
@@ -16,7 +17,8 @@ export const shopMethods = {
         this.shopKeys = this.input.keyboard.addKeys({
             sell: Phaser.Input.Keyboard.KeyCodes.ONE,
             buy: Phaser.Input.Keyboard.KeyCodes.TWO,
-            close: Phaser.Input.Keyboard.KeyCodes.ESC
+            close: Phaser.Input.Keyboard.KeyCodes.ESC,
+            plot: Phaser.Input.Keyboard.KeyCodes.THREE
         }) // yes there are keyboard shortcuts 😒
 
         this.shopKeys.sell.on('down', () => {
@@ -26,6 +28,8 @@ export const shopMethods = {
         this.shopKeys.buy.on('down', () => {
             if (this.shopOpen) this.buySeeds()
         })
+
+        this.shopKeys.plot.on("down", () => { if (this.shopOpen) this.buyPlot() })
 
         this.shopKeys.close.on('down', () => {
             if (this.shopOpen) this.closeShop()
@@ -37,7 +41,7 @@ export const shopMethods = {
         this.shopStatus = "Welcome to my shop!"
 
         const panelWidth = 560
-        const panelHeight = 360
+        const panelHeight = 420
         const left = camera.width / 2 - panelWidth / 2
         const top = camera.height / 2 - panelHeight / 2
 
@@ -51,7 +55,8 @@ export const shopMethods = {
 
         this.shopRows = [
             this.createShopRow(left+30, top+100, '[1]', "Sell Dragon Fruit", "12 coins each"),
-            this.createShopRow(left+30, top+180, '[2]', "Buy Dragon Fruit seeds", "5 coins each")
+            this.createShopRow(left+30, top+170, '[2]', "Buy Dragon Fruit seeds", "5 coins each"),
+            this.createShopRow(left+30, top+240, "[3]", "Buy a farm plot", `${PLOT_PRICE} coins`)
         ]
 
         this.shopStatusText = this.add.text(left+30, top+panelHeight - 70, "", {fontSize: "17px", color: "#a8e6a3", wordWrap: { width: panelWidth - 60}}).setScrollFactor(0).setDepth(4001)
@@ -95,12 +100,22 @@ export const shopMethods = {
         const fruitCount = this.inventory.dragonFruit
         const canSell = fruitCount > 0
         const canBuy = this.inventory.coins >= 5
+        const canBuyPlot = this.inventory.coins >= PLOT_PRICE && this.farmPlots.length < MAX_FARM_PLOTS
 
         this.shopCoins.setText(`Coins: ${this.inventory.coins}`)
 
         this.shopRows[0].name.setText(canSell ? `Sell Dragon Fruit x${fruitCount}` : "You have nothing to sell :(")
         this.shopRows[0].price.setColor(canSell ? "#e8dba3" : "#6b7c72")
         this.shopRows[1].price.setColor(canBuy ? "#e8dba3" : "#6b7c72")
+
+        if (this.farmPlots.length >= MAX_FARM_PLOTS) {
+            this.shopRows[2].name.setText("Farm at maximum size")
+            this.shopRows[2].price.setColor("#6b7c72")
+        } else {
+            this.shopRows[2].name.setText(`Buy a farm plot (${this.farmPlots.length}/${MAX_FARM_PLOTS})`)
+            this.shopRows[2].price.setColor(canBuyPlot ? "#e8dba3" : "#6b7c72")
+        }
+
         this.shopStatusText.setText(this.shopStatus)
     },
 
@@ -140,5 +155,26 @@ export const shopMethods = {
         this.refreshInventory()
         this.refreshShop()
         this.autoSave()
+    },
+
+    // starts plot placement
+    buyPlot() {
+        if (this.farmPlots.length >= MAX_FARM_PLOTS) {
+            this.shopStatus = "Your farm can't get any bigger!"
+            this.refreshShop(); return
+        }
+
+        if (this.inventory.coins < PLOT_PRICE) {
+            this.shopStatus = "Not enough coins for a plot!!"
+            this.refreshShop(); return
+        }
+
+        this.inventory.coins -= PLOT_PRICE
+        this.shopStatus = "Plot bought! Place it near your farm."
+        this.refreshInventory()
+        this.refreshShop()
+        this.closeShop()
+
+        this.beginPlotPlacement()
     }
 }
