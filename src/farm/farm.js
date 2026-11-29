@@ -1,4 +1,5 @@
 import { BASE_FARM_PLOTS, MAX_FARM_PLOTS, PLOT_REFUND } from "../config/constants"
+import Phaser from "phaser"
 
 const startingPlotPosition = (i) => ({
     x: 1320 + (i % 3) * 65,
@@ -18,7 +19,7 @@ export const farmMethods = {
                 const fallback = startingPlotPosition(i)
                 const x = savedPlot.x ?? fallback.x
                 const y = savedPlot.y ?? fallback.y
-                this.addFarmPlot(x, y, savedPlot.state ?? "empty", savedPlot.wateredAT ?? null)
+                this.addFarmPlot(x, y, savedPlot.state ?? "empty", savedPlot.wateredAt ?? null)
             })
         } else {
             for (let i = 0; i < BASE_FARM_PLOTS; i++) {
@@ -180,17 +181,23 @@ export const farmMethods = {
         this.pendingPlot = ghost
         this.showMessage("Click a spot near the farm to place your new plot (ESC to cancel)")
 
-        this.plotPlacementPointer = this.input.on("pointermove", (pointer) => {
+        // keep references to the handlers so they can be removed later
+        // (.on() returns the input plugin itself, not a listener handle)
+        this.plotPlacementPointer = (pointer) => {
             const world = pointer.positionToCamera(this.cameras.main)
             ghost.setPosition(world.x, world.y)
-        })
+        }
 
-        this.plotPlacementClick = this.input.on("pointerdown", (pointer) => {
+        this.plotPlacementClick = (pointer) => {
             const world = pointer.positionToCamera(this.cameras.main)
             this.tryPlacePendingPlot(world.x, world.y)
-        })
+        }
 
-        this.plotPlacementESC = this.input.keyboard.on("keydown-ESC", () => this.cancelPendingPlot())
+        this.plotPlacementESC = () => this.cancelPendingPlot()
+
+        this.input.on("pointermove", this.plotPlacementPointer)
+        this.input.on("pointerdown", this.plotPlacementClick)
+        this.input.keyboard.on("keydown-ESC", this.plotPlacementESC)
     },
 
     // plot go anywhere flat just no obstacles
@@ -241,9 +248,9 @@ export const farmMethods = {
     },
 
     clearPendingPlotInputs() {
-        if (this.plotPlacementPointer) this.plotPlacementPointer.destroy()
-        if (this.plotPlacementClick) this.plotPlacementClick.destroy()
-        if (this.plotPlacementESC) this.plotPlacementESC.destroy()
+        if (this.plotPlacementPointer) this.input.off("pointermove", this.plotPlacementPointer)
+        if (this.plotPlacementClick) this.input.off("pointerdown", this.plotPlacementClick)
+        if (this.plotPlacementESC) this.input.keyboard.off("keydown-ESC", this.plotPlacementESC)
         this.plotPlacementPointer = null
         this.plotPlacementClick = null
         this.plotPlacementESC = null
