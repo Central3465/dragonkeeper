@@ -894,7 +894,7 @@ export default class GameScene extends Phaser.Scene {
 
         this.dragonStatusText.setText(
             `${stats.stage} dragon\n` + `Hunger (hinger): ${stats.hinger}/100\n` +
-            `Happiness: ${stats.happiness}/100\n` + `Mood: ${mood}\n` + `Growth: ${stats.growth}/3` + `Status: ${phaseLabel}`
+            `Happiness: ${stats.happiness}/100\n` + `Mood: ${mood}\n` + `Growth: ${stats.growth}/3\n` + `Status: ${phaseLabel}`
         )
     }
 }
