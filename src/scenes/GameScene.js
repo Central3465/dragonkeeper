@@ -9,6 +9,10 @@ export default class GameScene extends Phaser.Scene {
         const WORLD_WIDTH = 3000
         const WORLD_HEIGHT = 2000
 
+        this.saveKey = "dragonkeeper-save-v1"
+        this.saveTimer = null
+        this.loadGameData = this.readSaveData()
+
         this.physics.world.setBounds(0,0,WORLD_WIDTH, WORLD_HEIGHT)
 
         const random = new Phaser.Math.RandomDataGenerator(['dragonkeeper'])
@@ -30,13 +34,17 @@ export default class GameScene extends Phaser.Scene {
         ground.fillStyle(0x92734c)
         ground.fillRoundedRect(1000, 0, 180, WORLD_HEIGHT, 40)
 
+        // keep obstacles off the road and off the farm / egg / merchant area
+        const isOnRoad = x => x > 950 && x < 1230
+        const isOnFarm = (x, y) => x > 1200 && x < 1480 && y > 760 && y < 1060
+
         this.obstacles = this.physics.add.staticGroup()
 
         for (let i = 0; i < 120; i++) {
             const x = random.between(80, WORLD_WIDTH - 80)
             const y = random.between(80, WORLD_HEIGHT - 80)
 
-            if (x  > 950 && x < 1230) continue
+            if (isOnRoad(x) || isOnFarm(x, y)) continue
 
             const tree = this.obstacles.create(x,y,'tree')
             tree.setDepth(y)
@@ -50,6 +58,8 @@ export default class GameScene extends Phaser.Scene {
             const x = random.between(50, WORLD_WIDTH - 50)
             const y = random.between(50, WORLD_HEIGHT - 50)
 
+            if (isOnRoad(x) || isOnFarm(x, y)) continue
+
             const rock = this.obstacles.create(x,y,'rock')
             rock.setDepth(y)
             rock.body.setSize(30,20)
@@ -57,24 +67,31 @@ export default class GameScene extends Phaser.Scene {
             rock.setData('name', 'Mysterious Rock')
         }
 
-        this.player = this.physics.add.sprite(1090, 1000, 'hero', 0)
+        const savedPosition = this.loadGameData?.player
+        this.player = this.physics.add.sprite(savedPosition?.x ?? 1090, savedPosition?.y ?? 1000, 'hero', 0)
         this.player.setDepth(1000)
         this.player.setCollideWorldBounds(true)
-        this.player.body.setSize(18, 25) 
+        this.player.body.setSize(18, 25)
         this.player.body.setOffset(7, 20)
 
         this.physics.add.collider(this.player, this.obstacles)
 
-        this.dragonEgg = this.add.image(1145,1000,"dragonEgg")
+        const dragonSave = this.loadGameData?.dragonStats
+        this.dragonStats = dragonSave ?? null
+        this.dragon = null
+        this.dragonHatched = dragonSave?.hatched ?? false
+
+        this.dragonEgg = this.add.image(1145, 1000, "dragonEgg")
 
         this.dragonEgg.setDepth(1001)
-        this.dragonEgg.setData("type", `dragonEgg`)
-        this.dragonEgg.setData('name', "Ancient Dragon Egg")
+        this.dragonEgg.setData("type", "dragonEgg")
+        this.dragonEgg.setData("name", "Ancient Dragon Egg")
 
-        this.dragon = null
-        this.dragonHatched = false
+        if (this.dragonHatched) {
+            this.dragonEgg.setVisible(false)
+        }
 
-        this.inventory = {
+        this.inventory = this.loadGameData?.inventory ?? {
             seeds: 5,
             dragonFruit: 0,
             coins: 0
@@ -96,7 +113,25 @@ export default class GameScene extends Phaser.Scene {
             plot.setDepth(y)
 
             plot.setData('type', 'farmPlot')
-            plot.setData('state', 'empty')
+            const savedPlot = this.loadGameData?.farmPlots?.[i]
+            plot.setData('state', savedPlot?.state ?? 'empty')
+            plot.setData('wateredAt', savedPlot?.wateredAt ?? null)
+
+            if (savedPlot?.state === "watered") {
+                const elapsed = Date.now() - (savedPlot.wateredAt ?? 0)
+
+                if (elapsed >= 20000) {
+                    plot.setData("state", "grown")
+                } else {
+                    this.time.delayedCall(20000 - elapsed, () => {
+                        if (plot.active && plot.getData("state") === "watered") {
+                            plot.setData("state", "grown")
+                            this.renderPlot(plot)
+                            this.autoSave()
+                        }
+                    }) 
+                }
+            }
 
             this.farmPlots.push(plot)
         }
@@ -158,6 +193,11 @@ export default class GameScene extends Phaser.Scene {
         this.cursors = this.input.keyboard.createCursorKeys()
         this.wasd = this.input.keyboard.addKeys("W,A,S,D")
         this.interactKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E)
+        // F5 = manual save (kept separate from this.saveKey, which is the localStorage key string)
+        this.quickSaveKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F5)
+        this.quickSaveKey.on("down", () => {
+            this.saveGame()
+        })
 
         this.prompt = this.add.text(480, 400, 'Press E to interact', { fontSize: "16px", color: "#ffffff", backgroundColor: '#222222', padding: { x:8, y:5}})
 
@@ -167,16 +207,72 @@ export default class GameScene extends Phaser.Scene {
 
         this.nearbyObject = null
 
-        this.dragonStatusText = this.add.text(20,90,"", { fontSize: "15px", color: "#ffffff", backgroundcolor: "#263b29", padding: 10, lineSpacing: 5}).setScrollFactor(0).setDepth(2000)
+        this.dragonStatusText = this.add.text(20,90,"", { fontSize: "15px", color: "#ffffff", backgroundColor: "#263b29", padding: 10, lineSpacing: 5}).setScrollFactor(0).setDepth(2000)
         this.dragonStatusText.setVisible(false)
+
+        // restore a dragon that was already hatched in a previous session
+        if (this.dragonHatched) {
+            this.dragonEgg.destroy()
+            this.dragonEgg = null
+            this.spawnDragon(this.player.x - 32, this.player.y + 25)
+        }
 
         this.add.text(20,20,'Dragon Keeper', { fontSize: '24px', color: "#ffffff", fontStyle: "bold"}).setScrollFactor(0).setDepth(2000)
 
         this.add.text(20, 490, 'WASD / Arrow Keys to move | E to interact', { fontSize: "14px", color: "#ffffff"}).setScrollFactor(0).setDepth(2000)
 
         this.interactKey.on('down', () => {
+            if (this.shopOpen) return // don't act on the world while the shop is open
             this.interactWithNearbyObject()
         })
+
+        this.saveTimer = this.time.addEvent({ delay: 10000, loop: true, callback: () => this.autoSave() })
+        this.events.once('shutdown', () => this.autoSave())
+    }
+
+    readSaveData() {
+        try {
+            const saved = localStorage.getItem(this.saveKey)
+            return saved ? JSON.parse(saved) : null
+        } catch (error) {
+            console.error("could not load:", error)
+            return null
+        }
+    }
+
+    buildSaveData() {
+        return {
+            version: 1,
+            savedAt: Date.now(),
+            player: { x: this.player.x, y: this.player.y },
+            inventory: this.inventory,
+            farmPlots: this.farmPlots.map(plot => ({
+                state: plot.getData("state"),
+                wateredAt: plot.getData("wateredAt") ?? null
+            })),
+            dragonStats: this.dragonStats ?? null
+        }
+    }
+
+    // returns true if the save was written to localStorage
+    writeSave() {
+        try {
+            localStorage.setItem(this.saveKey, JSON.stringify(this.buildSaveData()))
+            return true
+        } catch (error) {
+            console.error("Could not save game:", error)
+            return false
+        }
+    }
+
+    // manual save (F5) - gives the player feedback
+    saveGame() {
+        this.showMessage(this.writeSave() ? "Game saved successfully." : "Unable to save your game, there was an error")
+    }
+
+    // silent save, used after actions, on a timer and when leaving the scene
+    autoSave() {
+        this.writeSave()
     }
 
     buildShopPanel(camera) {
@@ -326,16 +422,18 @@ export default class GameScene extends Phaser.Scene {
 
     showMessage(message) {
         if (this.message) this.message.destroy()
+        if (this.messageTimer) this.messageTimer.remove()
 
         this.message = this.add.text(480, 450, message, { fontSize: '18px', color: "#ffffff", backgroundColor: '#222222', padding: 12})
 
         this.message.setOrigin(0.5).setScrollFactor(0).setDepth(3000)
 
-        this.time.delayedCall(2500, () => {
+        this.messageTimer = this.time.delayedCall(2500, () => {
             if (this.message) {
                 this.message.destroy()
                 this.message = null
             }
+            this.messageTimer = null
         })
     }
 
@@ -352,10 +450,13 @@ export default class GameScene extends Phaser.Scene {
         if (this.cursors.right.isDown || this.wasd.D.isDown) x = 1
         if (this.cursors.up.isDown || this.wasd.W.isDown) y = -1
         if (this.cursors.down.isDown || this.wasd.S.isDown) y = 1
-        
+
         const movement = new Phaser.Math.Vector2(x,y).normalize().scale(speed)
 
         this.player.body.setVelocity(movement.x, movement.y)
+
+        // sort the player against trees, rocks and the dragon by their y position
+        this.player.setDepth(this.player.y)
 
         if (x !== 0 || y !== 0) {
             if (Math.abs(x) > Math.abs(y)) {
@@ -378,17 +479,17 @@ export default class GameScene extends Phaser.Scene {
 
         const nearbyDragon = this.dragon?.active && Phaser.Math.Distance.Between(this.player.x, this.player.y, this.dragon.x, this.dragon.y) < 90 ? this.dragon : null
 
-        const nearbyObstacle = this.obstacles.getChildren().find(object => {
-            return Phaser.Math.Distance.Between(this.player.x, this.player.y, object.x, object.y) < 75
-        })
-
         this.nearbyObject = nearbyPlot || nearbyVendor || nearbyEgg || nearbyDragon
 
         if (this.nearbyObject) {
             const object = this.nearbyObject
-            
-            const action = object.getData("type") === "farmPlot" ? this.getPlotAction(object) : object.getData("type") === "dragonEgg"
-                ? "Hatch egg" : object.getData("type") === "dragon" ? "Feed dragon" : object.getData("name")
+            const type = object.getData("type")
+
+            const action = type === "farmPlot" ? this.getPlotAction(object)
+                : type === "dragonEgg" ? "Hatch egg"
+                : type === "dragon" ? "Feed dragon"
+                : type === "merchant" ? "Visit merchant"
+                : object.getData("name")
 
             this.prompt.setText(`Press E: ${action}`).setVisible(true)
         } else {
@@ -469,7 +570,7 @@ export default class GameScene extends Phaser.Scene {
 
     interactWithNearbyObject() {
         const object = this.nearbyObject
-        
+
         if (!object) return
 
         if (object.getData("type") === 'merchant') {
@@ -504,15 +605,20 @@ export default class GameScene extends Phaser.Scene {
 
             this.showMessage('Dragon fruit seed planted!')
         } else if (state === 'planted') {
+            const wateredAt = Date.now()
+
             object.setData('state', 'watered')
+            object.setData('wateredAt', wateredAt)
 
             this.showMessage('Your crop has been watered!')
 
             this.time.delayedCall(20000, () => {
-                if (object.active && object.getData('state') === 'watered') {
+                // only ripen if this is still the same watering (not a later one after a harvest)
+                if (object.active && object.getData('state') === 'watered' && object.getData('wateredAt') === wateredAt) {
                     object.setData('state', 'grown')
                     this.renderPlot(object)
                     this.showMessage('Your dragon fruit is ready to harvest!')
+                    this.autoSave()
                 }
             })
         } else if (state === "watered") {
@@ -522,12 +628,14 @@ export default class GameScene extends Phaser.Scene {
             this.inventory.seeds++
 
             object.setData('state', "empty")
+            object.setData('wateredAt', null)
 
             this.showMessage(`Dragon fruit harvested! +1 fruit, +1 seed`)
         }
 
         this.renderPlot(object)
         this.refreshInventory()
+        this.autoSave()
     }
 
     sellDragonFruit() {
@@ -548,6 +656,7 @@ export default class GameScene extends Phaser.Scene {
 
         this.refreshInventory()
         this.refreshShop()
+        this.autoSave()
     }
 
     buySeeds() {
@@ -564,6 +673,7 @@ export default class GameScene extends Phaser.Scene {
 
         this.refreshInventory()
         this.refreshShop()
+        this.autoSave()
     }
 
     createDragonTexture() {
@@ -619,35 +729,44 @@ export default class GameScene extends Phaser.Scene {
 
         const x = egg.x
         const y = egg.y
-        
+
         egg.destroy()
-
-        this.dragonHatched = true
-
-        this.dragon = this.add.image(x+35, y, 'babyDragon')
-
-        this.dragon.setScale(1.2)
-        this.dragon.setDepth(y+1)
-        this.dragon.setData('type', 'dragon')
+        this.dragonEgg = null
 
         this.dragonStats = {
             hinger: 100,
             happiness: 100,
             growth: 0,
-            stage: "Baby"
+            stage: "Baby",
+            hatched: true
         }
 
-        this.dragonStatusText.setVisible(true)
+        this.spawnDragon(x + 35, y)
 
+        this.showMessage("Your dragon has hatched! Take good care of it otherwise it will die (i hope it does)")
+
+        this.autoSave()
+    }
+
+    // creates the dragon sprite, its status text and the hunger timer (used when hatching and when loading a save)
+    spawnDragon(x, y) {
+        this.dragonHatched = true
+
+        this.dragon = this.add.image(x, y, 'babyDragon')
+        this.dragon.setDepth(y + 1)
+        this.dragon.setData('type', 'dragon')
+        this.dragon.setScale(this.dragonStats.stage === "Young" ? 1.7 : 1.2)
+
+        this.dragonStats.hatched = true
+
+        this.dragonStatusText.setVisible(true)
         this.refreshDragonStatus()
 
         this.dragonNeedsTimer = this.time.addEvent({ delay: 2000, loop: true, callback: () => {
             this.dragonStats.hinger = Math.max(0, this.dragonStats.hinger - 5)
-            this.dragonStats.happiness = Math.max(0,this.dragonStats.happiness - (this.dragonStats.hinger <= 25 ? 5 : 2))
+            this.dragonStats.happiness = Math.max(0, this.dragonStats.happiness - (this.dragonStats.hinger <= 25 ? 5 : 2))
             this.refreshDragonStatus()
         }})
-
-        this.showMessage("Your dragon has hatched! Take good care of it otherwise it will die (i hope it does)")
     }
 
     feedDragon() {
@@ -685,6 +804,8 @@ export default class GameScene extends Phaser.Scene {
 
             this.refreshDragonStatus()
         }
+
+        this.autoSave()
     }
 
     refreshDragonStatus() {
@@ -697,4 +818,4 @@ export default class GameScene extends Phaser.Scene {
             `Happiness: ${stats.happiness}/100\n` + `Growth: ${stats.growth}/3`
         )
     }
-}      
+}
