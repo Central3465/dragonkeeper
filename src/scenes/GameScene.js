@@ -487,7 +487,7 @@ export default class GameScene extends Phaser.Scene {
 
             const action = type === "farmPlot" ? this.getPlotAction(object)
                 : type === "dragonEgg" ? "Hatch egg"
-                : type === "dragon" ? "Feed dragon"
+                : type === "dragon" ? (this.canPetDragon() ? "Feed / Pet dragon" : "Feed dragon")
                 : type === "merchant" ? "Visit merchant"
                 : object.getData("name")
 
@@ -506,6 +506,38 @@ export default class GameScene extends Phaser.Scene {
 
             this.dragon.setDepth(this.dragon.y + 1)
         }
+    }
+
+    canPetDragon() {
+        if (!this.dragonStats) return false
+        if (this.dragonStats.hinger < 20) return false
+        if (this.dragonStats.happiness >= 100) return false
+        return Date.now() - (this.dragonStats.lastPetted ?? 0) > 30000
+    }
+
+    petDragon() {
+        if (!this.dragon || !this.dragonStats) return
+
+        if (!this.canPetDragon()) {
+            this.showMessage("Your dragon isn't in the mood to be petted right now, why not feed it some fruit?")
+            return
+        }
+
+        this.dragonStats.happiness = Math.min(100, this.dragonStats.happiness + 10)
+
+        this.dragonStats.lastPetted = Date.now()
+
+        this.tweens.add({
+            targets: this.dragon,
+            scaleY: this.dragon.scaleY * 1.15,
+            duration: 120,
+            yoyo: true,
+            ease: `Quad.easeOut`
+        })
+
+        this.showMessage("You pet your dragon!")
+        this.refreshDragonStatus()
+        this.autoSave()
     }
 
     refreshInventory() {
@@ -579,7 +611,11 @@ export default class GameScene extends Phaser.Scene {
         }
 
         if (object.getData('type') === 'dragonEgg') {
-            this.hatchDragon(object)
+            if(this.canPetDragon() && this.inventory.dragonFruit <= 0) {
+                this.petDragon()
+            } else {
+                this.feedDragon()
+            }
             return
         }
 
@@ -738,7 +774,8 @@ export default class GameScene extends Phaser.Scene {
             happiness: 100,
             growth: 0,
             stage: "Baby",
-            hatched: true
+            hatched: true,
+            lastPetted: 0
         }
 
         this.spawnDragon(x + 35, y)
@@ -813,9 +850,11 @@ export default class GameScene extends Phaser.Scene {
 
         const stats = this.dragonStats
 
+        const mood = stats.happiness >= 80 ? "Joyful" : stats.happiness >= 50 ? "Content" : stats.happiness >= 25 ? "Grumpy" : "Unhappy"
+
         this.dragonStatusText.setText(
             `${stats.stage} dragon\n` + `Hunger (hinger): ${stats.hinger}/100\n` +
-            `Happiness: ${stats.happiness}/100\n` + `Growth: ${stats.growth}/3`
+            `Happiness: ${stats.happiness}/100\n` + `Mood: ${mood}\n` + `Growth: ${stats.growth}/3`
         )
     }
 }
