@@ -14,6 +14,7 @@ import { dragonMethods, createDragonStats } from "../dragon/dragon"
 import { ballMethods } from "../dragon/ball"
 import { hudMethods } from "../ui/hud"
 import { interactionMethods } from "../interaction/interactions"
+import { foragingMethods } from "../foraging/foraging"
 
 export default class GameScene extends Phaser.Scene {
     constructor() {
@@ -39,6 +40,7 @@ export default class GameScene extends Phaser.Scene {
         this.createBallTexture()
 
         this.buildWorld()
+        this.buildForaging()
         this.buildPlayer()
 
         // the dragon is restored from the save (if there is one) before anything reads its stats
@@ -47,7 +49,7 @@ export default class GameScene extends Phaser.Scene {
         this.dragonHatched = this.dragonStats?.hatched ?? false
         this.buildDragonEgg()
 
-        this.inventory = { seeds: 5, dragonFruit: 0, coins: 0, ...this.loadGameData?.inventory }
+        this.inventory = { seeds: 5, dragonFruit: 0, coins: 0, durian: 0, ...this.loadGameData?.inventory }
         this.quest = createQuestState(this.loadGameData?.quest)
 
         this.buildHud()
@@ -113,5 +115,6 @@ Object.assign(GameScene.prototype,
     dragonMethods,
     ballMethods,
     hudMethods,
-    interactionMethods
+    interactionMethods,
+    foragingMethods
 )

@@ -4,7 +4,8 @@ import Phaser from "phaser"
 const DRAGON_ACTION_LABELS = {
     feed: "Feed dragon",
     pet: "Pet dragon",
-    throw: "Throw ball"
+    throw: "Throw ball",
+    heal: "Heal dragon"
 }
 
 export const interactionMethods = {
@@ -41,7 +42,9 @@ export const interactionMethods = {
 
         const nearbyBall = this.ball?.visible && !this.ballInFlight && !this.ballResting && distanceToPlayer(this.ball) < 60 ? this.ball : null
 
-        this.nearbyObject = nearbyPlot || nearbyVendor || nearbyEgg || nearbyDragon || nearbyQuestBoard || nearbyBall
+        const nearbyHerb = this.durianPlants.find(herb => herb.active && distanceToPlayer(herb) < 65)
+
+        this.nearbyObject = nearbyPlot || nearbyVendor || nearbyEgg || nearbyDragon || nearbyQuestBoard || nearbyBall || nearbyHerb
 
         if (this.nearbyObject) {
             this.prompt.setText(`Press E: ${this.getActionLabel(this.nearbyObject)}`).setVisible(true)
@@ -59,6 +62,7 @@ export const interactionMethods = {
         if (type === "merchant") return "Visit merchant"
         if (type === "questBoard") return "Speak to Batticus"
         if (type === "ball") return "Throw ball"
+        if (type === "durian") return "Collect durian"
         return object.getData("name")
     },
 
@@ -77,13 +81,16 @@ export const interactionMethods = {
             this.hatchDragon(object)
         } else if (type === "dragon") {
             const action = this.getDragonAction()
-            if (action === "feed") this.feedDragon()
+            if (action === "heal") this.healDragon()
+            else if (action === "feed") this.feedDragon()
             else if (action === "pet") this.petDragon()
             else this.throwBall()
         } else if (type === "ball") {
             this.throwBall()
         } else if (type === "farmPlot") {
             this.interactWithPlot(object)
+        } else if (type === "durian") {
+            this.collectDurian(object)
         }
     }
 }

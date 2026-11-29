@@ -172,6 +172,7 @@ export const dragonMethods = {
 
     // what pressing E on the dragon will do right now. the prompt and the interaction both use this, so they always agree
     getDragonAction() {
+        if (this.inventory.durian > 0 && this.dragonStats.health < 100) return "heal"
         if (this.inventory.dragonFruit > 0 && this.dragonStats.hinger < 100) return "feed"
         if (this.canPetDragon()) return "pet"
         if (!this.ballResting && !this.ballInFlight) return "throw"

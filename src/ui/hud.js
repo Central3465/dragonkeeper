@@ -38,6 +38,6 @@ export const hudMethods = {
     },
 
     refreshInventory() {
-        this.inventoryText.setText(`Seeds: ${this.inventory.seeds}  ` + `Dragon Fruit: ${this.inventory.dragonFruit}  ` + `Coins: ${this.inventory.coins}`)
+        this.inventoryText.setText(`Seeds: ${this.inventory.seeds}  ` + `Dragon Fruit: ${this.inventory.dragonFruit}  ` + `Coins: ${this.inventory.coins} ` + `Durian: ${this.inventory.durian}`)
     }
 }
