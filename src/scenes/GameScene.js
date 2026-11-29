@@ -26,6 +26,7 @@ export default class GameScene extends Phaser.Scene {
         this.createWorldTextures()
         this.createDragonTexture()
         this.createDragonEggTexture()
+        this.createBallTexture()
 
         const ground = this.add.graphics()
         ground.fillStyle(0x385c40)
@@ -263,6 +264,14 @@ export default class GameScene extends Phaser.Scene {
         this.questAcceptKey.on("down", () => {
             if (this.questOpen) this.acceptQuest()
         })
+
+        // the ball always exists so spawnDragon can show it, whether the dragon was just hatched or restored from a save
+        this.ball = this.add.image(0, 0, "ball").setDepth(500).setVisible(false)
+        this.ball.setData("type", "ball")
+        this.ball.setData("name", "Ball")
+        this.ballInFlight = false
+        this.ballResting = false
+        this.lastFetch = 0
 
         // restore a dragon that was already hatched in a previous session
         if (this.dragonHatched) {
@@ -570,7 +579,9 @@ export default class GameScene extends Phaser.Scene {
 
         const nearbyDragon = this.dragon?.active && Phaser.Math.Distance.Between(this.player.x, this.player.y, this.dragon.x, this.dragon.y) < 90 ? this.dragon : null
 
-        this.nearbyObject = nearbyPlot || nearbyVendor || nearbyEgg || nearbyDragon || nearbyQuestBoard
+        const nearbyBall = this.ball?.visible && !this.ballInFlight && !this.ballResting &&Phaser.Math.Distance.Between(this.player.x, this.player.y, this.ball.x, this.ball.y) < 60 ? this.ball : null
+
+        this.nearbyObject = nearbyPlot || nearbyVendor || nearbyEgg || nearbyDragon || nearbyQuestBoard || nearbyBall
 
         if (this.nearbyObject) {
             const object = this.nearbyObject
@@ -580,7 +591,7 @@ export default class GameScene extends Phaser.Scene {
                 : type === "dragonEgg" ? "Hatch egg"
                 : type === "dragon" ? (this.canPetDragon() ? "Feed / Pet dragon" : "Feed dragon")
                 : type === "merchant" ? "Visit merchant"
-                : type === "questBoard" ? "Speak to Batticus" : object.getData("name")
+                : type === "questBoard" ? "Speak to Batticus" : type === "ball" ? "Throw ball" : object.getData("name")
 
             this.prompt.setText(`Press E: ${action}`).setVisible(true)
         } else {
@@ -588,12 +599,20 @@ export default class GameScene extends Phaser.Scene {
         }
 
         if (this.dragon && this.dragon.active) {
-            const targetX = this.player.x - 32
-            const targetY = this.player.y + 25
+            if (this.ballResting && this.ball.visible) {
+                const bx = this.ball.x
+                const by = this.ball.y
+                this.dragon.x = Phaser.Math.Linear(this.dragon.x, bx, 0.12)
+                this.dragon.y = Phaser.Math.Linear(this.dragon.y, by, 0.12)
+                if (Phaser.Math.Distance.Between(this.dragon.x, this.dragon.y, bx, by) < 12) {this.collectBall()}
+            } else {
+                const targetX = this.player.x - 32
+                const targetY = this.player.y + 25
 
-            this.dragon.x = Phaser.Math.Linear(this.dragon.x, targetX, 0.08)
+                this.dragon.x = Phaser.Math.Linear(this.dragon.x, targetX, 0.08)
 
-            this.dragon.y = Phaser.Math.Linear(this.dragon.y, targetY, 0.08)
+                this.dragon.y = Phaser.Math.Linear(this.dragon.y, targetY, 0.08)
+            }
 
             this.dragon.setDepth(this.dragon.y + 1)
         }
@@ -712,14 +731,20 @@ export default class GameScene extends Phaser.Scene {
         }
 
         if (object.getData("type") === "dragon") {
-            // feed while we have fruit and it's hungry, otherwise pet it when it's in the mood
             if (this.inventory.dragonFruit > 0 && this.dragonStats.hinger < 100) {
                 this.feedDragon()
             } else if (this.canPetDragon()) {
                 this.petDragon()
+            } else if (!this.ballResting && !this.ballInFlight) {
+                this.throwBall()
             } else {
                 this.feedDragon()
             }
+            return
+        }
+
+        if (object.getData("type") === "ball") {
+            this.throwBall()
             return
         }
 
@@ -912,6 +937,9 @@ export default class GameScene extends Phaser.Scene {
             }
             this.refreshDragonStatus()
         }})
+
+        // place the ball near the dragon so it doesn't appear in the corner of the world
+        this.ball.setPosition(x, y + 25).setVisible(true)
     }
 
     feedDragon() {
@@ -1049,5 +1077,79 @@ export default class GameScene extends Phaser.Scene {
         } else {
             this.questText.setText("Quest: Visit Batticus at the quest board")
         }
+    }
+
+    createBallTexture() {
+        const g = this.make.graphics()
+        g.fillStyle(0x000000, 0.25)
+        g.fillEllipse(8,17,12,4)
+        g.fillStyle(0xd94c91)
+        g.fillCircle(8,8,7)
+        g.fillStyle(0xffffff)
+        g.fillCircle(6,6,2)
+        g.generateTexture("ball", 16, 20)
+        g.destroy()
+    }
+
+    throwBall() {
+        if (!this.dragon || !this.dragonStats) return
+        if (this.ballInFlight || this.ballResting) {
+            this.showMessage("Wait for your dragon to bring the ball back!")
+            return
+        }
+        if (Date.now() - this.lastFetch < 3000) {
+            this.showMessage("Your dragon is still catching its breath!")
+            return
+        }
+        if (this.dragonStats.hinger < 15) {
+            this.showMessage("Your dragon is too hungry to play. Feed it first!")
+            return
+        }
+
+        // throw in face of player
+        let dx = 0, dy = 0
+        if (this.cursors.left.isDown || this.wasd.A.isDown) dx = -1
+        else if (this.cursors.right.isDown || this.wasd.D.isDown) dx = 1
+        if (this.cursors.up.isDown || this.wasd.W.isDown) dy = -1
+        else if (this.cursors.down.isDown || this.wasd.S.isDown) dy = 1
+        if (dx === 0 && dy === 0) dy = 1 // default > throw downward
+
+        const dir = new Phaser.Math.Vector2(dx, dy).normalize()
+        const targetX = Phaser.Math.Clamp(this.player.x + dir.x * 220, 40, 2960)
+        const targetY = Phaser.Math.Clamp(this.player.y + dir.y * 220, 40, 1960)
+
+        this.ball.setPosition(this.player.x, this.player.y - 20)
+        this.ballInFlight = true
+        this.ballResting = false
+
+        this.tweens.add({
+            targets: this.ball,
+            x: targetX, 
+            y: targetY,
+            duration: 500,
+            ease: "Quad.easeOut",
+            onComplete: () => { this.ballInFlight = false; this.ballResting = true }
+        })
+
+        this.showMessage("You threw the ball!")
+    }
+
+    collectBall() {
+        this.ballResting = false
+        this.lastFetch = Date.now()
+        this.dragonStats.happiness = Math.min(100, this.dragonStats.happiness + 8)
+        this.dragonStats.hinger = Math.max(0, this.dragonStats.hinger - 2)
+
+        this.tweens.add({
+            targets: this.dragon,
+            scaleY: this.dragon.scaleY * 1.2,
+            duration: 140,
+            yoyo: true,
+            ease: "Quad.easeOut"
+        })
+
+        this.showMessage("Your dragon has fetched the ball! +8 happiness")
+        this.refreshDragonStatus()
+        this.autoSave()
     }
 }
