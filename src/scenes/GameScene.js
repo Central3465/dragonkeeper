@@ -611,16 +611,16 @@ export default class GameScene extends Phaser.Scene {
         }
 
         if (object.getData('type') === 'dragonEgg') {
+            this.hatchDragon(object)
+            return
+        }
+
+        if (object.getData("type") === "dragon") {
             if(this.canPetDragon() && this.inventory.dragonFruit <= 0) {
                 this.petDragon()
             } else {
                 this.feedDragon()
             }
-            return
-        }
-
-        if (object.getData("type") === "dragon") {
-            this.feedDragon()
             return
         }
 
