@@ -93,6 +93,10 @@ export default class GameScene extends Phaser.Scene {
         this.dragonEgg.setData("type", "dragonEgg")
         this.dragonEgg.setData("name", "Ancient Dragon Egg")
 
+        this.dragonStats.health = this.loadGameData?.dragonStats?.health ?? 100
+        this.healthTickTimer = null
+        this.hasWarnedLowHealth = false
+
         if (this.dragonHatched) {
             this.dragonEgg.setVisible(false)
         }
@@ -635,6 +639,8 @@ export default class GameScene extends Phaser.Scene {
 
         this.dragonStats.happiness = Math.min(100, this.dragonStats.happiness + 10)
 
+        this.dragonStats.health = Math.min(100, this.dragonStats.health + 3)
+
         this.dragonStats.lastPetted = Date.now()
 
         this.tweens.add({
@@ -923,11 +929,15 @@ export default class GameScene extends Phaser.Scene {
 
         this.dragonStats.hatched = true
 
+        if (this.dragonStats.health === undefined) this.dragonStats.health = 100 // checks if health missing
+
         this.dragonStatusText.setVisible(true)
         this.refreshDragonStatus()
 
         this.dragonNeedsTimer = this.time.addEvent({ delay: 2000, loop: true, callback: () => {
             const hungry = this.dragonStats.hinger <= 25
+            const unhappy = this.dragonStats.happiness <= 25
+
             if (this.isNight) {
                 this.dragonStats.hinger = Math.max(0, this.dragonStats.hinger - 2)
                 this.dragonStats.happiness = Math.min(100, this.dragonStats.happiness + 3)
@@ -935,6 +945,19 @@ export default class GameScene extends Phaser.Scene {
                 this.dragonStats.hinger = Math.max(0, this.dragonStats.hinger - 5)
                 this.dragonStats.happiness = Math.max(0, this.dragonStats.happiness - (hungry ? 5 : 2))
             }
+
+            if (hungry || unhappy) {
+                this.dragonStats.health = Math.max(0, this.dragonStats.health - 3)
+            } else if (this.dragonStats.hinger > 60 && this.dragonStats.happiness > 60) {
+                this.dragonStats.health = Math.min(100, this.dragonStats.health + 1)
+            }
+
+            if (this.dragonStats.health <= 30 && !this.hasWarnedLowHealth) {
+                this.hasWarnedLowHealth = true
+                this.showMessage("Your dragon looks weak! Feed it and cheer it up!!")
+            }
+            if (this.dragonStats.health > 30) this.hasWarnedLowHealth = false
+            
             this.refreshDragonStatus()
         }})
 
@@ -961,6 +984,8 @@ export default class GameScene extends Phaser.Scene {
 
         this.dragonStats.happiness = Math.min(100, this.dragonStats.happiness + 15)
 
+        this.dragonStats.health = Math.min(100, this.dragonStats.health + 5)
+
         this.dragonStats.growth = Math.min(3, this.dragonStats.growth + 1)
 
         this.refreshInventory()
@@ -983,17 +1008,19 @@ export default class GameScene extends Phaser.Scene {
 
     refreshDragonStatus() {
         if (!this.dragonStats) return
-
         const stats = this.dragonStats
 
         const mood = stats.happiness >= 80 ? "Joyful" : stats.happiness >= 50 ? "Content" : stats.happiness >= 25 ? "Grumpy" : "Unhappy"
 
+        const condition = stats.health >= 75 ? "Healthy" : stats.health >= 40 ? "Weak" : "Critical"
+
         const phaseLabel = this.isNight ? "Night" : "Day"
 
-        this.dragonStatusText.setText(
-            `${stats.stage} dragon\n` + `Hunger (hinger): ${stats.hinger}/100\n` +
-            `Happiness: ${stats.happiness}/100\n` + `Mood: ${mood}\n` + `Growth: ${stats.growth}/3\n` + `Status: ${phaseLabel}`
+        this.dragonStatusText.setText(`${stats.stage} dragon\n` + `Hunger: ${stats.hinger}/100\n` + `Happiness: ${stats.happiness}/100\n`
+            + `Health: ${stats.health}/100 (${condition})\n` + `Mood: ${mood}\n` + `Growth: ${stats.growth}/3\n` + `Status: ${phaseLabel}`
         )
+
+        this.dragonStatusText.setBackgroundColor(stats.health <= 30 ? "#5c1f1f" : "#263b29")
     }
 
     openQuest() {
