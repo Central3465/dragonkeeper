@@ -13,6 +13,11 @@ export default class GameScene extends Phaser.Scene {
         this.saveTimer = null
         this.loadGameData = this.readSaveData()
 
+        // day/night state is set up before the dragon is restored, since spawnDragon reads isNight
+        this.dayLength = 120000
+        this.cycleStart = this.loadGameData?.cycleStart ?? Date.now()
+        this.isNight = false
+
         this.physics.world.setBounds(0,0,WORLD_WIDTH, WORLD_HEIGHT)
 
         const random = new Phaser.Math.RandomDataGenerator(['dragonkeeper'])
@@ -99,6 +104,15 @@ export default class GameScene extends Phaser.Scene {
 
         this.inventoryText = this.add.text(20, 55, '', { fontSize: '16px', color: '#ffffff', backgroundColor: '#222222', padding: 10}).setScrollFactor(0).setDepth(2000)
 
+        // defaults first, so a save written before quests existed (or a partial one) still gets every field
+        this.quest = {
+            id: "first-harvest",
+            accepted: false,
+            completed: false,
+            progress: 0,
+            ...this.loadGameData?.quest
+        }
+
         this.refreshInventory()
 
         this.farmPlots = []
@@ -155,6 +169,13 @@ export default class GameScene extends Phaser.Scene {
         this.shopElements = []
         this.buildShopPanel(cum)
 
+        this.questBoard = this.add.rectangle(1370, 820, 55, 65, 0x795333)
+        this.questBoard.setStrokeStyle(3, 0x51351f)
+        this.questBoard.setDepth(821)
+        this.questBoard.setData("type", "questBoard")
+
+        this.add.text(1370, 770, "Quests", { fontSize: "15px", color: "#ffffff", fontStyle: "bold", backgroundColor: "#222222", padding: 5}).setOrigin(0.5).setDepth(822)
+
         this.shopKeys = this.input.keyboard.addKeys({
             sell: Phaser.Input.Keyboard.KeyCodes.ONE,
             buy: Phaser.Input.Keyboard.KeyCodes.TWO,
@@ -210,6 +231,39 @@ export default class GameScene extends Phaser.Scene {
         this.dragonStatusText = this.add.text(20,90,"", { fontSize: "15px", color: "#ffffff", backgroundColor: "#263b29", padding: 10, lineSpacing: 5}).setScrollFactor(0).setDepth(2000)
         this.dragonStatusText.setVisible(false)
 
+        // quest tracker in the top-right corner, right-aligned so it never runs off the screen
+        this.questText = this.add.text(this.cameras.main.width - 20, 20, "", { fontSize: "15px", color: "#ffffff", backgroundColor: "#263b29", padding: 10, lineSpacing: 5}).setOrigin(1, 0).setScrollFactor(0).setDepth(2000)
+
+        this.refreshQuestUI()
+
+        const questPanelWidth = 560
+        const questPanelHeight = 340
+        const questPanelLeft = 480 - questPanelWidth / 2
+        const questPanelTop = 270 - questPanelHeight / 2
+
+        this.questPanel = this.add.rectangle(480, 270, questPanelWidth, questPanelHeight, 0x18251c, 0.98).setStrokeStyle(4, 0xc9a65a)
+
+        this.questDialogue = this.add.text(questPanelLeft + 24, questPanelTop + 24, "", {fontSize: "16px", color: "#ffffff", lineSpacing: 6, wordWrap: {width: questPanelWidth - 48}})
+
+        this.questPanel.setScrollFactor(0).setDepth(4000)
+        this.questDialogue.setScrollFactor(0).setDepth(4001)
+
+        this.questPanel.setVisible(false)
+        this.questDialogue.setVisible(false)
+
+        this.questOpen = false
+
+        this.questCloseKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ESC)
+
+        this.questCloseKey.on("down", () => {
+            if (this.questOpen) this.closeQuest()
+        })
+
+        this.questAcceptKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ENTER)
+        this.questAcceptKey.on("down", () => {
+            if (this.questOpen) this.acceptQuest()
+        })
+
         // restore a dragon that was already hatched in a previous session
         if (this.dragonHatched) {
             this.dragonEgg.destroy()
@@ -222,13 +276,10 @@ export default class GameScene extends Phaser.Scene {
         this.add.text(20, 490, 'WASD / Arrow Keys to move | E to interact', { fontSize: "14px", color: "#ffffff"}).setScrollFactor(0).setDepth(2000)
 
         this.interactKey.on('down', () => {
-            if (this.shopOpen) return // don't act on the world while the shop is open
+            if (this.shopOpen || this.questOpen) return // don't act on the world while a panel is open
             this.interactWithNearbyObject()
         })
 
-        this.dayLength = 120000
-        this.cycleStart = this.loadGameData?.cycleStart ?? Date.now()
-        this.isNight = false
         this.skyOverlay = this.add.rectangle(0, 0, this.cameras.main.width, this.cameras.main.height, 0x0b1a33, 0).setOrigin(0).setScrollFactor(0).setDepth(1500)
 
         this.time.addEvent({ delay: 1000, loop: true, callback: () => this.updateDayCycle()})
@@ -258,7 +309,8 @@ export default class GameScene extends Phaser.Scene {
                 wateredAt: plot.getData("wateredAt") ?? null
             })),
             dragonStats: this.dragonStats ?? null,
-            cycleStart: this.cycleStart
+            cycleStart: this.cycleStart,
+            quest: this.quest
         }
     }
 
@@ -352,6 +404,7 @@ export default class GameScene extends Phaser.Scene {
     openShop() {
         this.shopOpen = true
         this.shopStatus = "Choose something!!"
+        this.prompt.setVisible(false)
         this.player.body.setVelocity(0,0)
         this.setShopVisible(true)
         this.refreshShop()
@@ -474,6 +527,10 @@ export default class GameScene extends Phaser.Scene {
             this.player.body.setVelocity(0,0)
             return
         }
+        if (this.questOpen) {
+            this.player.body.setVelocity(0,0)
+            return
+        }
         const speed = 220
 
         let x = 0; let y = 0
@@ -507,11 +564,13 @@ export default class GameScene extends Phaser.Scene {
 
         const nearbyVendor = Phaser.Math.Distance.Between(this.player.x, this.player.y,this.shopStall.x, this.shopStall.y) < 85 ? this.shopStall : null
 
+        const nearbyQuestBoard = Phaser.Math.Distance.Between(this.player.x, this.player.y, this.questBoard.x, this.questBoard.y) < 85 ? this.questBoard: null
+
         const nearbyEgg = this.dragonEgg?.active && Phaser.Math.Distance.Between(this.player.x, this.player.y, this.dragonEgg.x, this.dragonEgg.y) < 85 ? this.dragonEgg : null
 
         const nearbyDragon = this.dragon?.active && Phaser.Math.Distance.Between(this.player.x, this.player.y, this.dragon.x, this.dragon.y) < 90 ? this.dragon : null
 
-        this.nearbyObject = nearbyPlot || nearbyVendor || nearbyEgg || nearbyDragon
+        this.nearbyObject = nearbyPlot || nearbyVendor || nearbyEgg || nearbyDragon || nearbyQuestBoard
 
         if (this.nearbyObject) {
             const object = this.nearbyObject
@@ -521,7 +580,7 @@ export default class GameScene extends Phaser.Scene {
                 : type === "dragonEgg" ? "Hatch egg"
                 : type === "dragon" ? (this.canPetDragon() ? "Feed / Pet dragon" : "Feed dragon")
                 : type === "merchant" ? "Visit merchant"
-                : object.getData("name")
+                : type === "questBoard" ? "Speak to Batticus" : object.getData("name")
 
             this.prompt.setText(`Press E: ${action}`).setVisible(true)
         } else {
@@ -642,13 +701,21 @@ export default class GameScene extends Phaser.Scene {
             return
         }
 
+        if (object.getData("type") === "questBoard") {
+            this.openQuest()
+            return
+        }
+
         if (object.getData('type') === 'dragonEgg') {
             this.hatchDragon(object)
             return
         }
 
         if (object.getData("type") === "dragon") {
-            if(this.canPetDragon() && this.inventory.dragonFruit <= 0) {
+            // feed while we have fruit and it's hungry, otherwise pet it when it's in the mood
+            if (this.inventory.dragonFruit > 0 && this.dragonStats.hinger < 100) {
+                this.feedDragon()
+            } else if (this.canPetDragon()) {
                 this.petDragon()
             } else {
                 this.feedDragon()
@@ -699,6 +766,9 @@ export default class GameScene extends Phaser.Scene {
             object.setData('wateredAt', null)
 
             this.showMessage(`Dragon fruit harvested! +1 fruit, +1 seed`)
+
+            // after the harvest message, so a quest completion message isn't overwritten by it
+            this.updateQuestProgress()
         }
 
         this.renderPlot(object)
@@ -863,7 +933,7 @@ export default class GameScene extends Phaser.Scene {
 
         this.dragonStats.happiness = Math.min(100, this.dragonStats.happiness + 15)
 
-        this.dragonStats.growth++
+        this.dragonStats.growth = Math.min(3, this.dragonStats.growth + 1)
 
         this.refreshInventory()
         this.refreshDragonStatus()
@@ -896,5 +966,88 @@ export default class GameScene extends Phaser.Scene {
             `${stats.stage} dragon\n` + `Hunger (hinger): ${stats.hinger}/100\n` +
             `Happiness: ${stats.happiness}/100\n` + `Mood: ${mood}\n` + `Growth: ${stats.growth}/3\n` + `Status: ${phaseLabel}`
         )
+    }
+
+    openQuest() {
+        this.questOpen = true
+
+        this.prompt.setVisible(false)
+        this.questPanel.setVisible(true)
+        this.questDialogue.setVisible(true)
+
+        this.refreshQuestDialogue()
+
+        this.player.body.setVelocity(0,0)
+    }
+
+    closeQuest() {
+        this.questOpen = false
+
+        this.questPanel.setVisible(false)
+        this.questDialogue.setVisible(false)
+    }
+
+    // the text Batticus says depends on the quest state, so it's rebuilt whenever that changes
+    refreshQuestDialogue() {
+        let message
+
+        if (this.quest.completed) {
+            message = "Batticus: TYSM! Incredible work! You have already completed my challenge!"
+        } else if (this.quest.accepted) {
+            message = `Batticus: You have harvested ${this.quest.progress}/3 dragon fruits so far. Keep going!`
+        } else {
+            message = "Batticus: Hiya! I need three dragon fruits for an important event I need to attend to!\n\n" +
+                "In return, I will give you 30 coins and 2 more dragon fruit seeds!\n\n" +
+                "Press ENTER to accept!"
+        }
+
+        this.questDialogue.setText(message + "\n\nPress ESC to close.")
+    }
+
+    acceptQuest() {
+        if (this.quest.accepted || this.quest.completed) return
+
+        this.quest.accepted = true
+
+        this.refreshQuestDialogue()
+        this.refreshQuestUI()
+        this.autoSave()
+    }
+
+    updateQuestProgress() {
+        if (!this.quest.accepted || this.quest.completed) return
+
+        this.quest.progress = Math.min(3, this.quest.progress + 1)
+
+        if (this.quest.progress >= 3) {
+            this.completeQuest()
+        }
+
+        this.refreshQuestUI()
+        this.autoSave()
+    }
+
+    completeQuest() {
+        if (this.quest.completed) return
+
+        this.quest.completed = true
+        this.quest.accepted = false
+
+        this.inventory.coins += 30
+        this.inventory.seeds += 2
+
+        this.refreshInventory()
+
+        this.showMessage("Quest completed! +30 coins and +2 seeds!")
+    }
+
+    refreshQuestUI() {
+        if (this.quest.completed) {
+            this.questText.setText("Quest: First Harvest ✅")
+        } else if (this.quest.accepted) {
+            this.questText.setText(`Quest: Harvest Dragon Fruit\n` + `Progress: ${this.quest.progress}/3`)
+        } else {
+            this.questText.setText("Quest: Visit Batticus at the quest board")
+        }
     }
 }
